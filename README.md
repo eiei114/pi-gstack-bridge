@@ -56,6 +56,7 @@ The tools are available to gstack workflows automatically:
 | `PI_GSTACK_BRIDGE_CLI` | Explicit `pi-coding-agent/dist/cli.js` path |
 | `PI_GSTACK_BRIDGE_PI_BIN` | Explicit Pi executable or npm shim |
 | `GSTACK_PI_BRIDGE_MODEL` | Default child model when the parent has none |
+| `GSTACK_PI_BRIDGE_PROVIDER` | Provider prefix for a bare child model name (no `/`) when no parent model is selected; a parent model's provider wins, unset passes the bare name through |
 | `GSTACK_PI_BRIDGE_RUN_DIR` | Override local run-artifact directory |
 
 ## Package contents
