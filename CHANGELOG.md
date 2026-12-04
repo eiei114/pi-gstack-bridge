@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## [0.1.7] - 2026-12-04
+
+### Changed
+
+- Document the `GSTACK_PI_BRIDGE_PROVIDER` environment variable in the README configuration table.
 
 ### Fixed
 
