@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.8] - 2026-12-05
+
+### Fixed
+
+- Stop the read-only child guard from treating `md` inside filenames (`README.md`, `*.md`) or argument values (`--grep md`) as a filesystem mutation; only a standalone `md` command still matches.
+
 ## [0.1.7] - 2026-12-04
 
 ### Changed
