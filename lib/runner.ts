@@ -17,6 +17,7 @@ import type {
 const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_TIMEOUT_MS = 60 * 60 * 1000;
+const SIGTERM_GRACE_MS = 2500;
 const MAX_OUTPUT_CHARS = 50 * 1024;
 const MAX_CONTEXT_CHARS = 120 * 1024;
 const DEFAULT_TOOLS = "read,bash,grep,find,ls";
@@ -47,11 +48,18 @@ export interface RunPiChildOptions {
   launchPlan?: PiLaunchPlan;
   runRoot?: string;
   now?: () => Date;
+  /** How long a stopped child may ignore SIGTERM before it is SIGKILLed. */
+  terminateGraceMs?: number;
 }
 
 function clampTimeout(value: number | undefined): number {
   if (!Number.isFinite(value)) return DEFAULT_TIMEOUT_MS;
   return Math.max(1000, Math.min(MAX_TIMEOUT_MS, Math.trunc(value as number)));
+}
+
+function resolveTerminateGraceMs(value: number | undefined): number {
+  if (!Number.isFinite(value)) return SIGTERM_GRACE_MS;
+  return Math.max(0, Math.trunc(value as number));
 }
 
 function clampOutput(value: string, limit = MAX_OUTPUT_CHARS): string {
@@ -222,9 +230,9 @@ function appendStream(stream: NodeJS.ReadableStream | undefined, target: { value
   return () => append(decoder.end());
 }
 
-function terminateChild(child: ChildSpawn): void {
+function signalChild(child: ChildSpawn, signal: NodeJS.Signals): void {
   try {
-    child.kill("SIGTERM");
+    child.kill(signal);
   } catch {
     // Best effort. The close event still determines the result.
   }
@@ -246,6 +254,7 @@ export async function runPiChild(
   const readOnly = request.readOnly ?? true;
   const tools = request.tools?.trim() || DEFAULT_TOOLS;
   const timeoutMs = clampTimeout(request.timeoutMs);
+  const graceMs = resolveTerminateGraceMs(options.terminateGraceMs);
   const model = modelSpec(request.model, context.parentModel);
   const plan = options.launchPlan ?? resolvePiLaunchPlan();
   const root = options.runRoot ?? process.env.GSTACK_PI_BRIDGE_RUN_DIR ?? path.join(homedir(), ".gstack", "pi-bridge-runs");
@@ -334,12 +343,15 @@ export async function runPiChild(
   const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
-    const onAbort = () => {
-      terminateChild(child);
-      finish(null, "SIGTERM");
-    };
+    let graceTimer: NodeJS.Timeout | undefined;
+    // Set once a stop path has decided the outcome; the child then gets the grace window to close.
+    let stopping = false;
+    const onAbort = () => stop();
     const cleanup = () => {
       if (timer) clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
+      timer = undefined;
+      graceTimer = undefined;
       signal?.removeEventListener("abort", onAbort);
     };
     const finish = (code: number | null, childSignal: NodeJS.Signals | null) => {
@@ -348,14 +360,29 @@ export async function runPiChild(
       cleanup();
       resolve({ code, signal: childSignal });
     };
-    timer = setTimeout(() => {
-      terminateChild(child);
-      finish(null, "SIGTERM");
-    }, timeoutMs);
+    // A detached child that ignores SIGTERM must not outlive the reported run.
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      signalChild(child, "SIGTERM");
+      graceTimer = setTimeout(() => {
+        graceTimer = undefined;
+        // Windows has no SIGKILL; Node maps it to an unconditional termination.
+        signalChild(child, "SIGKILL");
+        finish(null, "SIGTERM");
+      }, graceMs);
+      graceTimer.unref?.();
+    };
+    const onExit = (code: number | null, childSignal: NodeJS.Signals | null) => {
+      // A stop path keeps its own outcome so the reported text stays stable.
+      if (stopping) finish(null, "SIGTERM");
+      else finish(code, childSignal);
+    };
+    timer = setTimeout(stop, timeoutMs);
     timer.unref?.();
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", () => finish(null, null));
-    child.on("close", (code: number | null, childSignal: NodeJS.Signals | null) => finish(code, childSignal));
+    child.on("error", () => onExit(null, null));
+    child.on("close", (code: number | null, childSignal: NodeJS.Signals | null) => onExit(code, childSignal));
   });
 
   flushStdout();
@@ -405,7 +432,7 @@ export async function smokePiLaunchPlan(plan: PiLaunchPlan, timeoutMs = 5000): P
       resolve({ code });
     };
     const timer = setTimeout(() => {
-      terminateChild(child);
+      signalChild(child, "SIGTERM");
       finish(null);
     }, timeoutMs);
     child.on("error", () => finish(null));
