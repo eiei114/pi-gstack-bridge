@@ -129,7 +129,16 @@ export function mutatingShellCommand(command: string): string | undefined {
   const gitGlobalOption = String.raw`(?:(?:-C\s+|--git-dir\s+|-c\s+)${shellArgument}|--git-dir=${shellArgument}|--no-pager)`;
   const patterns: Array<[RegExp, string]> = [
     [/\b(?:rm|rmdir|del|erase)\b/iu, "delete command"],
-    [/\b(?:mv|move|cp|copy|touch|mkdir|md|chmod|chown)\b/iu, "filesystem mutation"],
+    // `md` is the Windows alias of `mkdir`, but unlike `mkdir` a bare \bmd\b
+    // also hits filenames (`README.md`, `*.md`) and argument values
+    // (`--grep md`). Keep `md` anchored to a command position (start of the
+    // text or after ; & | or a newline) with whitespace after it, so only
+    // `md newdir`-style invocations match. Do not move `md` back into the
+    // word-boundary group.
+    [
+      new RegExp(String.raw`\b(?:mv|move|cp|copy|touch|mkdir|chmod|chown)\b|${commandStart}md\s`, "iu"),
+      "filesystem mutation",
+    ],
     [/>\s*>?/u, "shell redirection"],
     [
       new RegExp(

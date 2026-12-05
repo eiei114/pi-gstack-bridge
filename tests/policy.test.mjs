@@ -58,6 +58,21 @@ test("classifies common read-only child mutations", () => {
   assert.equal(mutatingShellCommand("npm install"), "package mutation");
 });
 
+test("does not treat md inside filenames or argument values as a mutation", () => {
+  assert.equal(mutatingShellCommand("ls docs/*.md"), undefined);
+  assert.equal(mutatingShellCommand("cat README.md"), undefined);
+  assert.equal(mutatingShellCommand("ls *.md"), undefined);
+  assert.equal(mutatingShellCommand("git log --grep md"), undefined);
+  assert.equal(mutatingShellCommand("rg -e md docs"), undefined);
+});
+
+test("still detects the Windows md alias and mkdir as filesystem mutations", () => {
+  assert.equal(mutatingShellCommand("md newdir"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("mkdir newdir"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("md docs/new"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo ok && md docs/new"), "filesystem mutation");
+});
+
 test("detects git mutations after global options and stash subcommands", () => {
   assert.equal(mutatingShellCommand("git -C sub reset --hard HEAD"), "git mutation");
   assert.equal(mutatingShellCommand("git --git-dir=/repo stash drop"), "git mutation");
