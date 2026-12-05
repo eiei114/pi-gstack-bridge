@@ -23,6 +23,21 @@ async function makeRunRoot(t) {
   return runRoot;
 }
 
+function signals(kill) {
+  return kill.mock.calls.map((call) => call.arguments);
+}
+
+async function waitUntil(condition) {
+  while (!condition()) await new Promise((resolve) => setImmediate(resolve));
+}
+
+// A real detached child keeps a ref'd process handle, so the unref'd SIGKILL grace timer still
+// fires. The EventEmitter doubles below hold no handle, so hold the loop open for them.
+function holdEventLoop(t) {
+  const timer = setInterval(() => {}, 50);
+  t.after(() => clearInterval(timer));
+}
+
 async function runWithOutput(t, streams) {
   const runRoot = await makeRunRoot(t);
   const child = new EventEmitter();
@@ -117,6 +132,7 @@ for (const when of ["before the run", "during artifact preparation", "in the sta
 }
 
 test("abort after spawn terminates the Pi child and removes the abort listener", async (t) => {
+  holdEventLoop(t);
   const runRoot = await makeRunRoot(t);
   const controller = new AbortController();
   const child = new EventEmitter();
@@ -125,6 +141,7 @@ test("abort after spawn terminates the Pi child and removes the abort listener",
   const result = await runPiChild({ task: "Review." }, { cwd: runRoot }, controller.signal, undefined, {
     runRoot,
     launchPlan,
+    terminateGraceMs: 5,
     spawn: () => {
       // Run after the spawner returns and the runner installs the listener.
       queueMicrotask(() => controller.abort());
@@ -132,10 +149,137 @@ test("abort after spawn terminates the Pi child and removes the abort listener",
     },
   });
 
-  assert.equal(child.kill.mock.callCount(), 1);
-  assert.deepEqual(child.kill.mock.calls[0].arguments, ["SIGTERM"]);
+  // The child never closes, so the grace window escalates past the single SIGTERM.
+  assert.deepEqual(signals(child.kill), [["SIGTERM"], ["SIGKILL"]]);
   assert.equal(getEventListeners(controller.signal, "abort").length, 0);
   assert.match(result.text, /^Pi child aborted\./);
   assert.equal(result.details.exitCode, null);
   assert.equal(await readFile(result.details.outputFile, "utf8"), result.text);
+});
+
+test("abort does not escalate when the Pi child closes inside the grace window", async (t) => {
+  const runRoot = await makeRunRoot(t);
+  const controller = new AbortController();
+  const child = new EventEmitter();
+  child.kill = t.mock.fn(() => true);
+
+  const result = await runPiChild({ task: "Review." }, { cwd: runRoot }, controller.signal, undefined, {
+    runRoot,
+    launchPlan,
+    terminateGraceMs: 5,
+    spawn: () => {
+      queueMicrotask(() => {
+        controller.abort();
+        queueMicrotask(() => child.emit("close", null, "SIGTERM"));
+      });
+      return child;
+    },
+  });
+
+  assert.deepEqual(signals(child.kill), [["SIGTERM"]]);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  assert.match(result.text, /^Pi child aborted\./);
+  assert.equal(result.details.exitCode, null);
+  assert.equal(await readFile(result.details.outputFile, "utf8"), result.text);
+  // A cleared grace timer cannot fire late and signal an already closed child.
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(signals(child.kill), [["SIGTERM"]]);
+});
+
+test("a timed-out Pi child that ignores SIGTERM is SIGKILLed after the grace window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  holdEventLoop(t);
+  const runRoot = await makeRunRoot(t);
+  const child = new EventEmitter();
+  child.kill = t.mock.fn(() => true);
+  let spawned = 0;
+
+  // No terminateGraceMs: the shipped default grace window must escalate on its own.
+  const pending = runPiChild({ task: "Review.", timeoutMs: 1000 }, { cwd: runRoot }, undefined, undefined, {
+    runRoot,
+    launchPlan,
+    spawn: () => {
+      spawned += 1;
+      return child;
+    },
+  });
+  await waitUntil(() => spawned > 0);
+
+  t.mock.timers.tick(999);
+  assert.deepEqual(signals(child.kill), []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(signals(child.kill), [["SIGTERM"]]);
+  t.mock.timers.tick(2499);
+  assert.deepEqual(signals(child.kill), [["SIGTERM"]]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(signals(child.kill), [["SIGTERM"], ["SIGKILL"]]);
+
+  const result = await pending;
+  assert.equal(result.text, "Pi child timed out or was terminated after 1000ms.\n\n(no output)");
+  assert.equal(result.details.exitCode, null);
+  assert.equal(await readFile(result.details.outputFile, "utf8"), result.text);
+});
+
+test("a timed-out Pi child that closes inside the grace window is not SIGKILLed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  holdEventLoop(t);
+  const runRoot = await makeRunRoot(t);
+  const child = new EventEmitter();
+  child.kill = t.mock.fn(() => true);
+  let spawned = 0;
+
+  const pending = runPiChild({ task: "Review.", timeoutMs: 1000 }, { cwd: runRoot }, undefined, undefined, {
+    runRoot,
+    launchPlan,
+    spawn: () => {
+      spawned += 1;
+      return child;
+    },
+  });
+  await waitUntil(() => spawned > 0);
+
+  t.mock.timers.tick(1000);
+  assert.deepEqual(signals(child.kill), [["SIGTERM"]]);
+  child.emit("close", null, "SIGTERM");
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(signals(child.kill), [["SIGTERM"]]);
+
+  const result = await pending;
+  assert.equal(result.text, "Pi child timed out or was terminated after 1000ms.\n\n(no output)");
+  assert.equal(result.details.exitCode, null);
+  assert.equal(await readFile(result.details.outputFile, "utf8"), result.text);
+});
+
+test("stop timers are unref'd so a stopped run cannot hold the event loop open", async (t) => {
+  holdEventLoop(t);
+  const runRoot = await makeRunRoot(t);
+  const controller = new AbortController();
+  const child = new EventEmitter();
+  child.kill = t.mock.fn(() => true);
+  const realSetTimeout = globalThis.setTimeout;
+  const armed = [];
+  let recording = false;
+  globalThis.setTimeout = (...args) => {
+    const timer = realSetTimeout(...args);
+    if (recording) armed.push(timer);
+    return timer;
+  };
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+  });
+
+  await runPiChild({ task: "Review." }, { cwd: runRoot }, controller.signal, undefined, {
+    runRoot,
+    launchPlan,
+    terminateGraceMs: 5,
+    spawn: () => {
+      recording = true;
+      queueMicrotask(() => controller.abort());
+      return child;
+    },
+  });
+
+  // The timeout timer and the SIGKILL grace timer are the only timers armed after spawn.
+  assert.equal(armed.length, 2);
+  for (const timer of armed) assert.equal(timer.hasRef(), false);
 });

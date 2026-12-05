@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.9] - 2026-12-05
+
+### Fixed
+
+- SIGKILL a timed-out or aborted Pi child that ignores `SIGTERM` once a short grace window expires, so a detached child can no longer keep running after the run reports a timeout or an abort.
+
 ## [0.1.8] - 2026-12-05
 
 ### Fixed
