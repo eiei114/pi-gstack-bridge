@@ -2,6 +2,7 @@ import { execFile, spawn as nodeSpawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { applyPiLaunchPlan, resolvePiLaunchPlan } from "./pi-launcher.ts";
 import type {
@@ -19,6 +20,7 @@ const MAX_TIMEOUT_MS = 60 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 50 * 1024;
 const MAX_CONTEXT_CHARS = 120 * 1024;
 const DEFAULT_TOOLS = "read,bash,grep,find,ls";
+const ABORTED_MESSAGE = "Pi child aborted.";
 
 export interface ChildSpawn {
   stdout?: NodeJS.ReadableStream;
@@ -207,11 +209,17 @@ function buildChildArgs(
   return args;
 }
 
-function appendStream(stream: NodeJS.ReadableStream | undefined, target: { value: string }): void {
-  stream?.on("data", (chunk: Buffer | string) => {
-    target.value = `${target.value}${chunk.toString()}`;
+function appendStream(stream: NodeJS.ReadableStream | undefined, target: { value: string }): () => void {
+  const decoder = new StringDecoder("utf8");
+  const append = (text: string) => {
+    target.value += text;
     if (target.value.length > MAX_OUTPUT_CHARS * 2) target.value = target.value.slice(-MAX_OUTPUT_CHARS * 2);
+  };
+  stream?.on("data", (chunk: Buffer | string) => {
+    // Strings are already decoded and cannot continue a pending byte sequence.
+    append(typeof chunk === "string" ? decoder.end() + chunk : decoder.write(chunk));
   });
+  return () => append(decoder.end());
 }
 
 function terminateChild(child: ChildSpawn): void {
@@ -273,6 +281,14 @@ export async function runPiChild(
     launchPlan: plan,
   };
 
+  const abortBeforeSpawn = async (): Promise<GstackBridgeRunResult> => {
+    details.exitCode = null;
+    await fs.writeFile(outputFile, ABORTED_MESSAGE, "utf8");
+    return { text: ABORTED_MESSAGE, details };
+  };
+
+  if (signal?.aborted) return abortBeforeSpawn();
+
   if (plan.confidence === "missing") {
     const text = `Pi child unavailable.\n\n${plan.warnings.join("\n")}`;
     await fs.writeFile(outputFile, text, "utf8");
@@ -296,6 +312,8 @@ export async function runPiChild(
   const spawn = options.spawn ?? defaultSpawner;
 
   let child: ChildSpawn;
+  // The startup update callback can also abort synchronously.
+  if (signal?.aborted) return abortBeforeSpawn();
   try {
     child = spawn(plan.command, [...plan.argsPrefix, ...args], {
       cwd,
@@ -310,8 +328,8 @@ export async function runPiChild(
     return { text, details };
   }
 
-  appendStream(child.stdout, stdout);
-  appendStream(child.stderr, stderr);
+  const flushStdout = appendStream(child.stdout, stdout);
+  const flushStderr = appendStream(child.stderr, stderr);
 
   const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     let settled = false;
@@ -340,9 +358,11 @@ export async function runPiChild(
     child.on("close", (code: number | null, childSignal: NodeJS.Signals | null) => finish(code, childSignal));
   });
 
+  flushStdout();
+  flushStderr();
   const output = clampOutput(`${stdout.value}\n${stderr.value}`.trim());
   const failure = signal?.aborted
-    ? "Pi child aborted."
+    ? ABORTED_MESSAGE
     : result.signal
       ? `Pi child timed out or was terminated after ${timeoutMs}ms.`
       : result.code === 0
@@ -375,8 +395,8 @@ export async function smokePiLaunchPlan(plan: PiLaunchPlan, timeoutMs = 5000): P
   });
   const stdout = { value: "" };
   const stderr = { value: "" };
-  appendStream(child.stdout, stdout);
-  appendStream(child.stderr, stderr);
+  const flushStdout = appendStream(child.stdout, stdout);
+  const flushStderr = appendStream(child.stderr, stderr);
   const result = await new Promise<{ code: number | null }>((resolve) => {
     let settled = false;
     const finish = (code: number | null) => {
@@ -394,6 +414,8 @@ export async function smokePiLaunchPlan(plan: PiLaunchPlan, timeoutMs = 5000): P
       finish(code);
     });
   });
+  flushStdout();
+  flushStderr();
   const output = clampOutput(`${stdout.value}\n${stderr.value}`.trim(), 4000);
   return { status: result.code === 0 ? "ok" : "failed", output: output || `(exit ${result.code ?? "unknown"})` };
 }
