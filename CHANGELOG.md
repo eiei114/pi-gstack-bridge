@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10] - 2026-12-12
+
+### Fixed
+
+- Stop the read-only child guard from treating arrow text (`->`, `=>`, `-->`) or a `>` inside a quoted argument (`--grep "->"`, `-S 'a > b'`) as shell redirection; only an unquoted redirect operator (`>`, `>>`, `&>`, `>|`, `2>`) still matches.
+
 ## [0.1.9] - 2026-12-05
 
 ### Fixed
