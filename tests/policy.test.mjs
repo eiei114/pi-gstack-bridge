@@ -73,6 +73,41 @@ test("still detects the Windows md alias and mkdir as filesystem mutations", () 
   assert.equal(mutatingShellCommand("echo ok && md docs/new"), "filesystem mutation");
 });
 
+test("does not treat arrow text in quoted arguments as redirection", () => {
+  assert.equal(mutatingShellCommand('git log --oneline --grep "->"'), undefined);
+  assert.equal(mutatingShellCommand('rg "=>" src/'), undefined);
+  assert.equal(mutatingShellCommand("git diff | grep -- '-->'"), undefined);
+  assert.equal(mutatingShellCommand('rg "<div>" src/'), undefined);
+  assert.equal(mutatingShellCommand("git log -S 'a > b'"), undefined);
+  assert.equal(mutatingShellCommand('git log --format="%h -> %s" -1'), undefined);
+});
+
+test("does not treat unquoted arrow shapes as redirection", () => {
+  assert.equal(mutatingShellCommand("git log --format=%h->%s"), undefined);
+  assert.equal(mutatingShellCommand("rg a=>b src"), undefined);
+  assert.equal(mutatingShellCommand("grep -- --> README.txt"), undefined);
+  assert.equal(mutatingShellCommand("rg a>=b src"), undefined);
+  assert.equal(mutatingShellCommand("rg a<>b src"), undefined);
+});
+
+test("still detects every shell redirect form", () => {
+  assert.equal(mutatingShellCommand("rg foo > out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo >> out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo 2> err.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo 2>> err.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo &> log"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo &>> log"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo >| out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo | tee x > y"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo>out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("rg foo 2>&1"), "shell redirection");
+  assert.equal(mutatingShellCommand("> out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("echo ok; > out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("echo ok && > out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand("echo ok\n> out.txt"), "shell redirection");
+  assert.equal(mutatingShellCommand('git log --grep "->" > out.txt'), "shell redirection");
+});
+
 test("detects git mutations after global options and stash subcommands", () => {
   assert.equal(mutatingShellCommand("git -C sub reset --hard HEAD"), "git mutation");
   assert.equal(mutatingShellCommand("git --git-dir=/repo stash drop"), "git mutation");

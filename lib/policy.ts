@@ -119,6 +119,23 @@ export function directModelCliReason(command: string): string | undefined {
     : undefined;
 }
 
+function maskQuotedSpans(text: string): string {
+  let masked = "";
+  for (let i = 0; i < text.length; i++) {
+    const quote = text[i];
+    if (quote !== "\"" && quote !== "'") {
+      masked += quote;
+      continue;
+    }
+    const close = text.indexOf(quote, i + 1);
+    // Keep the tail of an unclosed quote so a redirect after it stays visible.
+    if (close === -1) return masked + text.slice(i);
+    masked += " ".repeat(close - i + 1);
+    i = close;
+  }
+  return masked;
+}
+
 export function mutatingShellCommand(command: string): string | undefined {
   const text = command.trim();
   if (!text) return undefined;
@@ -127,7 +144,8 @@ export function mutatingShellCommand(command: string): string | undefined {
   // disjoint, so a word inside a path cannot backtrack into a subcommand.
   const shellArgument = String.raw`(?:"[^"]*"|'[^']*'|[^\s"';&|]+)`;
   const gitGlobalOption = String.raw`(?:(?:-C\s+|--git-dir\s+|-c\s+)${shellArgument}|--git-dir=${shellArgument}|--no-pager)`;
-  const patterns: Array<[RegExp, string]> = [
+  const unquotedText = maskQuotedSpans(text);
+  const patterns: Array<[RegExp, string, string?]> = [
     [/\b(?:rm|rmdir|del|erase)\b/iu, "delete command"],
     // `md` is the Windows alias of `mkdir`, but unlike `mkdir` a bare \bmd\b
     // also hits filenames (`README.md`, `*.md`) and argument values
@@ -139,7 +157,15 @@ export function mutatingShellCommand(command: string): string | undefined {
       new RegExp(String.raw`\b(?:mv|move|cp|copy|touch|mkdir|chmod|chown)\b|${commandStart}md\s`, "iu"),
       "filesystem mutation",
     ],
-    [/>\s*>?/u, "shell redirection"],
+    // A bare `>` also hits arrow text in read-only inspection commands
+    // (`git log --grep "->"`, `rg "=>" src/`, `git log -S 'a > b'`), so match
+    // the operator against text whose quoted spans are blanked out, and only
+    // when the character in front of it is not an arrow character (`-`, `=`,
+    // `<` or another `>`); a trailing lookahead rules out `>=`. Real redirects
+    // stay blocked in every form (`>`, `>>`, `&>`, `>|`, fd-prefixed `2>`), at
+    // the start of the text or after whitespace, `;`, `&`, `|` or a newline.
+    // Do not move the redirect back to a bare `>` match.
+    [/(?:^|[^-=<>])&?>>?\|?(?!=)/u, "shell redirection", unquotedText],
     [
       new RegExp(
         `${commandStart}git\\s+(?:${gitGlobalOption}\\s+)*(?:reset|clean|checkout|restore|switch|commit|merge|rebase|cherry-pick|apply|push|tag|stash\\s+(?:apply|clear|drop|pop|push|save|store))\\b`,
@@ -157,8 +183,8 @@ export function mutatingShellCommand(command: string): string | undefined {
     [new RegExp(`${commandStart}gh\\s+(?:pr\\s+(?:merge|close)|release\\s+create)\\b`, "iu"), "GitHub mutation"],
     [/(?:sed|perl)\s+[^\n]*\s-i(?:\s|$)/iu, "in-place edit"],
   ];
-  for (const [pattern, reason] of patterns) {
-    if (pattern.test(text)) return reason;
+  for (const [pattern, reason, subject] of patterns) {
+    if (pattern.test(subject ?? text)) return reason;
   }
   return undefined;
 }
