@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.11] - 2026-12-13
+
+### Fixed
+
+- Stop the read-only child guard from treating `rm`, `rmdir`, `del` or `erase` inside quoted arguments (`rg -n "rm -rf" docs/`, `git log --grep del`) or filenames as a delete command; only a delete command at a command position (start of the text or after `;`, `&`, `|` or a newline), including inside shell wrappers such as `powershell -c "rm x"`, still matches.
+
 ## [0.1.10] - 2026-12-12
 
 ### Fixed

@@ -145,8 +145,24 @@ export function mutatingShellCommand(command: string): string | undefined {
   const shellArgument = String.raw`(?:"[^"]*"|'[^']*'|[^\s"';&|]+)`;
   const gitGlobalOption = String.raw`(?:(?:-C\s+|--git-dir\s+|-c\s+)${shellArgument}|--git-dir=${shellArgument}|--no-pager)`;
   const unquotedText = maskQuotedSpans(text);
+  // A bare \b(?:rm|rmdir|del|erase)\b also hits argument values and filenames
+  // (`rg -n "rm -rf" docs/`, `git log --grep del`, `rg erase src/`). Like `md`
+  // below, keep the delete names anchored to a command position (start of the
+  // text or after ; & | or a newline) with whitespace after the name, so only
+  // `rm -rf x`-style invocations match. Shell-wrapped segments are unwrapped
+  // first so `powershell -c "rm x"` stays blocked. Do not move these words
+  // back into the word-boundary group.
+  const deleteCommand = new RegExp(String.raw`${commandStart}(?:rm|rmdir|del|erase)\s`, "iu");
+  const seen = new Set<string>();
+  const stack = [text];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    if (deleteCommand.test(current)) return "delete command";
+    stack.push(...unwrapShellSegments(current));
+  }
   const patterns: Array<[RegExp, string, string?]> = [
-    [/\b(?:rm|rmdir|del|erase)\b/iu, "delete command"],
     // `md` is the Windows alias of `mkdir`, but unlike `mkdir` a bare \bmd\b
     // also hits filenames (`README.md`, `*.md`) and argument values
     // (`--grep md`). Keep `md` anchored to a command position (start of the

@@ -73,6 +73,29 @@ test("still detects the Windows md alias and mkdir as filesystem mutations", () 
   assert.equal(mutatingShellCommand("echo ok && md docs/new"), "filesystem mutation");
 });
 
+test("does not treat delete words inside quoted arguments or filenames as a delete command", () => {
+  assert.equal(mutatingShellCommand('rg -n "rm -rf" docs/'), undefined);
+  assert.equal(mutatingShellCommand("git log --grep del"), undefined);
+  assert.equal(mutatingShellCommand("rg erase src/"), undefined);
+  assert.equal(mutatingShellCommand('git grep "rm "'), undefined);
+  assert.equal(mutatingShellCommand('rg --glob "del*.ts" src'), undefined);
+  assert.equal(mutatingShellCommand("cat docs/rmdir-notes.txt"), undefined);
+  assert.equal(mutatingShellCommand("ls erase.log"), undefined);
+});
+
+test("still detects delete commands at command positions and inside shell wrappers", () => {
+  assert.equal(mutatingShellCommand("rm -rf build"), "delete command");
+  assert.equal(mutatingShellCommand("rmdir old"), "delete command");
+  assert.equal(mutatingShellCommand("del file.txt"), "delete command");
+  assert.equal(mutatingShellCommand("erase file.txt"), "delete command");
+  assert.equal(mutatingShellCommand("ls; rm a"), "delete command");
+  assert.equal(mutatingShellCommand("mkdir y && rm a"), "delete command");
+  assert.equal(mutatingShellCommand("echo ok\nrm a"), "delete command");
+  assert.equal(mutatingShellCommand('powershell -c "rm x"'), "delete command");
+  assert.equal(mutatingShellCommand("bash -lc 'rm -rf build'"), "delete command");
+  assert.equal(mutatingShellCommand('cmd /c "del file.txt"'), "delete command");
+});
+
 test("does not treat arrow text in quoted arguments as redirection", () => {
   assert.equal(mutatingShellCommand('git log --oneline --grep "->"'), undefined);
   assert.equal(mutatingShellCommand('rg "=>" src/'), undefined);
