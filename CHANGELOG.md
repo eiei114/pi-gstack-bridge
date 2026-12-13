@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.12] - 2026-12-13
+
+### Fixed
+
+- Block model CLI launches that go through a package runner (`npx codex exec "review this"`, `bunx claude -p hi`, `pnpm dlx gemini --version`, `yarn dlx codex review`, `pnpm exec codex`), including the bare `npx codex` form with no further flags, so a gstack child reaches the models only through `gstack_pi_agent` or `gstack_pi_review`. Ordinary runner commands such as `npx prettier --check .` or `pnpm exec tsc --noEmit` stay allowed.
+
 ## [0.1.11] - 2026-12-13
 
 ### Fixed

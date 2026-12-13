@@ -1,4 +1,11 @@
 const MODEL_CLI_NAMES = "codex|claude|gemini";
+// A package runner holds the command position instead of the model CLI, so
+// `npx codex exec ...` launches the same forbidden CLI as `codex exec ...`.
+const PACKAGE_RUNNER = "npx|bunx|(?:pnpm|yarn)\\s+(?:dlx|exec)|dlx";
+// Runners take their own options before the package name (`npx --yes codex`).
+// Keep the option token unambiguous (`-\S+`, not `--?\S+`) so a long run of
+// options cannot make the matcher backtrack exponentially.
+const RUNNER_OPTIONS = "(?:-\\S+\\s+)*";
 
 function matchDirectModelCli(text: string): string | undefined {
   const lookup = new RegExp(`\\b(?:command\\s+-v|which|where)\\s+(${MODEL_CLI_NAMES})(?:\\.exe)?\\b`, "iu");
@@ -6,14 +13,14 @@ function matchDirectModelCli(text: string): string | undefined {
   if (lookupMatch) return lookupMatch[1];
 
   const bareInvocation = new RegExp(
-    `(?:^|[;&|\\n]\\s*)\\b(${MODEL_CLI_NAMES})(?:\\.exe)?(?=\\s*(?:\\\\?["'])*(?:\\d*>>?|&>|$))`,
+    `(?:^|[;&|\\n]\\s*|\\b(?:${PACKAGE_RUNNER})\\s+${RUNNER_OPTIONS})\\b(${MODEL_CLI_NAMES})(?:\\.exe)?(?=\\s*(?:\\\\?["'])*(?:\\d*>>?|&>|$))`,
     "iu",
   );
   const bareMatch = text.match(bareInvocation);
   if (bareMatch) return bareMatch[1];
 
   const invocation = new RegExp(
-    `(?:^|[;&|\\n]\\s*|\\b(?:env|timeout|nohup|command)\\s+)(?:[^;&|\\n]*?\\s+)?\\b(${MODEL_CLI_NAMES})(?:\\.exe)?\\s+(?:exec|review|run|chat|login|--version|--help|-p|--prompt|--print|--model|--dangerously-skip-permissions)\\b`,
+    `(?:^|[;&|\\n]\\s*|\\b(?:env|timeout|nohup|command|${PACKAGE_RUNNER})\\s+)(?:[^;&|\\n]*?\\s+)?\\b(${MODEL_CLI_NAMES})(?:\\.exe)?\\s+(?:exec|review|run|chat|login|--version|--help|-p|--prompt|--print|--model|--dangerously-skip-permissions)\\b`,
     "iu",
   );
   const invocationMatch = text.match(invocation);

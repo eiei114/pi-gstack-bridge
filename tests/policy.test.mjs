@@ -51,6 +51,48 @@ test("wrapped shell inspection commands stay allowed", () => {
   assert.equal(directModelCli('This documentation example runs bash -c "codex exec hi"'), undefined);
 });
 
+test("detects model CLI launches through package runners", () => {
+  assert.equal(directModelCli("npx codex exec \"review this\""), "codex");
+  assert.equal(directModelCli("bunx claude -p \"hi\""), "claude");
+  assert.equal(directModelCli("pnpm dlx gemini --version"), "gemini");
+  assert.equal(directModelCli("yarn dlx codex review"), "codex");
+  assert.equal(directModelCli("pnpm exec codex exec \"review\""), "codex");
+  assert.equal(directModelCli("yarn exec claude --print hi"), "claude");
+  assert.equal(directModelCli("npx --yes codex exec \"review\""), "codex");
+  assert.equal(directModelCli("bash -lc \"npx codex exec hi\""), "codex");
+  assert.match(directModelCliReason("npx codex exec \"review this\"") ?? "", /gstack_pi_agent/u);
+  assert.match(directModelCliReason("bunx claude -p hi") ?? "", /gstack_pi_review/u);
+});
+
+test("detects bare package-runner launches with no further flags", () => {
+  assert.equal(directModelCli("npx codex"), "codex");
+  assert.equal(directModelCli("bunx claude"), "claude");
+  assert.equal(directModelCli("pnpm dlx gemini"), "gemini");
+  assert.equal(directModelCli("yarn dlx codex"), "codex");
+  assert.equal(directModelCli("dlx codex"), "codex");
+  assert.equal(directModelCli("pnpm exec codex"), "codex");
+  assert.equal(directModelCli("npx --yes codex"), "codex");
+  assert.equal(directModelCli("npx codex >/dev/null"), "codex");
+  assert.equal(directModelCli("echo hi && npx codex"), "codex");
+  assert.equal(directModelCli("bash -lc \"npx codex\""), "codex");
+});
+
+test("package-runner commands that do not launch a model CLI stay allowed", () => {
+  assert.equal(directModelCli("npx prettier --check ."), undefined);
+  assert.equal(directModelCli("pnpm exec tsc --noEmit"), undefined);
+  assert.equal(directModelCli("bunx eslint ."), undefined);
+  assert.equal(directModelCli("yarn dlx prettier --write ."), undefined);
+  assert.equal(directModelCli("npx --yes prettier --check codex"), undefined);
+  assert.equal(directModelCli("bash -lc \"npx prettier --check .\""), undefined);
+});
+
+test("a long package-runner option run does not stall the matcher", () => {
+  // The option token in front of the package name must stay unambiguous
+  // (`-\S+`, not `--?\S+`), or every extra option doubles the backtracking.
+  assert.equal(directModelCli(`npx ${"--flag ".repeat(200)}tail`), undefined);
+  assert.equal(directModelCli(`npx ${"--flag ".repeat(200)}codex`), "codex");
+});
+
 test("classifies common read-only child mutations", () => {
   assert.equal(mutatingShellCommand("git status --short"), undefined);
   assert.equal(mutatingShellCommand("git reset --hard HEAD"), "git mutation");
