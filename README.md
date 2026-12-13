@@ -20,7 +20,7 @@ Pi-native agent bridge for gstack. Routes review, challenge, design, and second-
 - `gstack_pi_agent` for specialist work
 - `gstack_pi_review` for independent read-only review
 - gstack skills, safety hooks, compatibility helpers, and commands without a second gstack extension
-- Direct `codex`, `claude`, and `gemini` CLI blocking
+- Direct `codex`, `claude`, and `gemini` CLI blocking, including launches through a package runner (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `pnpm exec`, `yarn exec`)
 - Windows npm-shim-safe Pi CLI resolution
 - Local run artifacts and diagnostics
 
