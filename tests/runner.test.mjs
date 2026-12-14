@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { EventEmitter, getEventListeners } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 
 const { buildPiChildArgsForTest, runPiChild } = await import("../lib/runner.ts");
+
+const execFileAsync = promisify(execFile);
 
 const launchPlan = {
   command: "pi",
@@ -21,6 +25,45 @@ async function makeRunRoot(t) {
   const runRoot = await mkdtemp(path.join(tmpdir(), "pi-bridge-runner-"));
   t.after(() => rm(runRoot, { recursive: true, force: true }));
   return runRoot;
+}
+
+// A throwaway repository with one committed file, so the context file can be checked against real
+// `git` output instead of a fixture.
+async function makeContextRepo(t, { commit = true, files = {} } = {}) {
+  const repo = await mkdtemp(path.join(tmpdir(), "pi-bridge-context-repo-"));
+  const runRoot = await makeRunRoot(t);
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const git = async (...args) => (await execFileAsync("git", args, { cwd: repo })).stdout.trim();
+  await git("init", "--quiet");
+  await git("config", "user.email", "bridge@example.test");
+  await git("config", "user.name", "Bridge Test");
+  await writeFile(path.join(repo, "app.ts"), "export const value = 1;\n", "utf8");
+  for (const [name, content] of Object.entries(files)) {
+    await writeFile(path.join(repo, name), content, "utf8");
+  }
+  await git("add", "--all");
+  if (commit) await git("commit", "--quiet", "--message", "initial");
+  return { repo, runRoot, git };
+}
+
+async function buildContextFile(repo, runRoot) {
+  const child = new EventEmitter();
+  const result = await runPiChild({ task: "Review." }, { cwd: repo }, undefined, undefined, {
+    runRoot,
+    launchPlan,
+    spawn: () => {
+      queueMicrotask(() => child.emit("close", 0, null));
+      return child;
+    },
+  });
+  assert.equal(result.details.exitCode, 0);
+  return readFile(result.details.contextFile, "utf8");
+}
+
+function fencedSection(content, heading) {
+  const block = content.split(`${heading}:\n\`\`\`text\n`)[1];
+  assert.ok(block, `the context file has no ${heading} section`);
+  return block.split("\n```")[0];
 }
 
 function signals(kill) {
@@ -106,6 +149,50 @@ test("child Pi arguments disable recursive gstack resources and carry model/tool
   assert.ok(args.includes("--no-skills"));
   assert.ok(args.includes("--no-prompt-templates"));
   assert.deepEqual(args.slice(-4), ["-p", "@context.md", "@task.md", "Complete the attached gstack child task and return only the requested markdown report."]);
+});
+
+for (const staged of [true, false]) {
+  test(`${staged ? "a staged" : "an unstaged"} tracked change is summarized in the child context diff stat`, async (t) => {
+    const { repo, runRoot, git } = await makeContextRepo(t);
+    await writeFile(path.join(repo, "app.ts"), "export const value = 2;\n", "utf8");
+    if (staged) await git("add", "app.ts");
+    const status = await git("status", "--short");
+    const branch = await git("branch", "--show-current");
+
+    const content = await buildContextFile(repo, runRoot);
+
+    assert.match(fencedSection(content, "Diff stat"), /app\.ts/u);
+    assert.equal(fencedSection(content, "Status"), status);
+    assert.equal(content.match(/^Branch: (.*)$/mu)[1], branch);
+    // The bridge only inspects the repository, so the parent's git state must survive the run.
+    assert.equal(await git("status", "--short"), status);
+  });
+}
+
+test("a repository without a commit keeps its usable diff stat instead of a git error", async (t) => {
+  const { repo, runRoot, git } = await makeContextRepo(t, { commit: false });
+  const staged = await git("status", "--short");
+  await writeFile(path.join(repo, "app.ts"), "export const value = 2;\n", "utf8");
+
+  const content = await buildContextFile(repo, runRoot);
+
+  const block = fencedSection(content, "Diff stat");
+  assert.match(block, /app\.ts/u);
+  assert.doesNotMatch(block, /fatal:/u);
+  assert.equal(fencedSection(content, "Status"), await git("status", "--short"));
+  assert.notEqual(fencedSection(content, "Status"), staged);
+});
+
+test("a tracked file named HEAD does not make the diff revision ambiguous", async (t) => {
+  const { repo, runRoot, git } = await makeContextRepo(t, { files: { HEAD: "not a revision\n" } });
+  await writeFile(path.join(repo, "app.ts"), "export const value = 2;\n", "utf8");
+  await git("add", "app.ts");
+
+  const content = await buildContextFile(repo, runRoot);
+
+  const block = fencedSection(content, "Diff stat");
+  assert.match(block, /app\.ts/u);
+  assert.doesNotMatch(block, /fatal:/u);
 });
 
 for (const when of ["before the run", "during artifact preparation", "in the startup update"]) {
