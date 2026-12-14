@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Summarize staged tracked changes in the child context file. The `Diff stat` section now runs `git diff HEAD --stat` instead of `git diff --stat`, so a change the parent already staged with `git add` no longer disappears from the child context and the section matches the `git status --short` output above it. The branch and status commands, the context layout and the output cap are unchanged, and untracked files stay covered by `git status --short`.
+- Summarize staged tracked changes in the child context file. The `Diff stat` section now runs `git diff HEAD --stat --` instead of `git diff --stat`, so a change the parent already staged with `git add` no longer disappears from the child context and the section matches the `git status --short` output above it. The trailing `--` keeps a tracked file named `HEAD` from making the revision ambiguous, and a repository with no commit yet keeps the index-only summary it always reported. The branch and status commands, the context layout and the output cap are unchanged, and untracked files stay covered by `git status --short`.
 
 ## [0.1.12] - 2026-12-13
 

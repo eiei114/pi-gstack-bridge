@@ -153,13 +153,20 @@ async function runGit(cwd: string, args: string[]): Promise<string> {
   }
 }
 
+// `HEAD` keeps staged tracked changes in the summary; a bare `git diff --stat` only compares the
+// working tree with the index and hides what the parent has already staged. The trailing `--` keeps
+// a tracked file named `HEAD` from making the revision ambiguous, and a repository with no commit
+// yet has no `HEAD` to compare against, so it keeps the index-only range the bridge always used.
+async function trackedDiffStat(cwd: string): Promise<string> {
+  const head = await runGit(cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  return runGit(cwd, head ? ["diff", "HEAD", "--stat", "--"] : ["diff", "--stat", "--"]);
+}
+
 async function buildContextFileContent(context: GstackBridgeContext, request: GstackBridgeRequest, tools: string): Promise<string> {
   const [branch, status, diffStat] = await Promise.all([
     runGit(context.cwd, ["branch", "--show-current"]),
     runGit(context.cwd, ["status", "--short"]),
-    // `HEAD` keeps staged tracked changes in the summary; a bare `git diff --stat` only compares
-    // the working tree with the index and hides what the parent has already staged.
-    runGit(context.cwd, ["diff", "HEAD", "--stat"]),
+    trackedDiffStat(context.cwd),
   ]);
   return clampOutput([
     "# gstack Pi child context",

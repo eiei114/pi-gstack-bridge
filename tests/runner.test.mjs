@@ -29,7 +29,7 @@ async function makeRunRoot(t) {
 
 // A throwaway repository with one committed file, so the context file can be checked against real
 // `git` output instead of a fixture.
-async function makeContextRepo(t) {
+async function makeContextRepo(t, { commit = true, files = {} } = {}) {
   const repo = await mkdtemp(path.join(tmpdir(), "pi-bridge-context-repo-"));
   const runRoot = await makeRunRoot(t);
   t.after(() => rm(repo, { recursive: true, force: true }));
@@ -38,8 +38,11 @@ async function makeContextRepo(t) {
   await git("config", "user.email", "bridge@example.test");
   await git("config", "user.name", "Bridge Test");
   await writeFile(path.join(repo, "app.ts"), "export const value = 1;\n", "utf8");
-  await git("add", "app.ts");
-  await git("commit", "--quiet", "--message", "initial");
+  for (const [name, content] of Object.entries(files)) {
+    await writeFile(path.join(repo, name), content, "utf8");
+  }
+  await git("add", "--all");
+  if (commit) await git("commit", "--quiet", "--message", "initial");
   return { repo, runRoot, git };
 }
 
@@ -165,6 +168,32 @@ for (const staged of [true, false]) {
     assert.equal(await git("status", "--short"), status);
   });
 }
+
+test("a repository without a commit keeps its usable diff stat instead of a git error", async (t) => {
+  const { repo, runRoot, git } = await makeContextRepo(t, { commit: false });
+  const staged = await git("status", "--short");
+  await writeFile(path.join(repo, "app.ts"), "export const value = 2;\n", "utf8");
+
+  const content = await buildContextFile(repo, runRoot);
+
+  const block = fencedSection(content, "Diff stat");
+  assert.match(block, /app\.ts/u);
+  assert.doesNotMatch(block, /fatal:/u);
+  assert.equal(fencedSection(content, "Status"), await git("status", "--short"));
+  assert.notEqual(fencedSection(content, "Status"), staged);
+});
+
+test("a tracked file named HEAD does not make the diff revision ambiguous", async (t) => {
+  const { repo, runRoot, git } = await makeContextRepo(t, { files: { HEAD: "not a revision\n" } });
+  await writeFile(path.join(repo, "app.ts"), "export const value = 2;\n", "utf8");
+  await git("add", "app.ts");
+
+  const content = await buildContextFile(repo, runRoot);
+
+  const block = fencedSection(content, "Diff stat");
+  assert.match(block, /app\.ts/u);
+  assert.doesNotMatch(block, /fatal:/u);
+});
 
 for (const when of ["before the run", "during artifact preparation", "in the startup update"]) {
   test(`abort ${when} prevents Pi child spawn`, async (t) => {
