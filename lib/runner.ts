@@ -157,7 +157,9 @@ async function buildContextFileContent(context: GstackBridgeContext, request: Gs
   const [branch, status, diffStat] = await Promise.all([
     runGit(context.cwd, ["branch", "--show-current"]),
     runGit(context.cwd, ["status", "--short"]),
-    runGit(context.cwd, ["diff", "--stat"]),
+    // `HEAD` keeps staged tracked changes in the summary; a bare `git diff --stat` only compares
+    // the working tree with the index and hides what the parent has already staged.
+    runGit(context.cwd, ["diff", "HEAD", "--stat"]),
   ]);
   return clampOutput([
     "# gstack Pi child context",

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.13] - 2026-12-14
+
+### Fixed
+
+- Summarize staged tracked changes in the child context file. The `Diff stat` section now runs `git diff HEAD --stat` instead of `git diff --stat`, so a change the parent already staged with `git add` no longer disappears from the child context and the section matches the `git status --short` output above it. The branch and status commands, the context layout and the output cap are unchanged, and untracked files stay covered by `git status --short`.
+
 ## [0.1.12] - 2026-12-13
 
 ### Fixed
