@@ -183,6 +183,16 @@ test("does not treat tee or dd inside quoted prose or argument values as a mutat
   assert.equal(mutatingShellCommand("ls dd.log"), undefined);
   assert.equal(mutatingShellCommand("dd if=a"), undefined);
   assert.equal(mutatingShellCommand("dd --help"), undefined);
+  // A command separator inside quoted prose does not make the words a
+  // command, so quoted spans are blanked before these two rules run.
+  assert.equal(mutatingShellCommand('git log --grep "fix; tee notes"'), undefined);
+  assert.equal(mutatingShellCommand('git log --grep "fix; dd of=notes"'), undefined);
+});
+
+test("blocks tee and dd writes whose arguments are quoted", () => {
+  assert.equal(mutatingShellCommand('tee "out file.txt"'), "filesystem mutation");
+  assert.equal(mutatingShellCommand('echo hi | tee -a "out file.txt"'), "filesystem mutation");
+  assert.equal(mutatingShellCommand('dd if=a of="b c"'), "filesystem mutation");
 });
 
 test("still detects every shell redirect form", () => {
