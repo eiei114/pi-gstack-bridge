@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.14] - 2026-12-15
+
+### Fixed
+
+- Block `tee` and `dd of=` file writes in the read-only child guard. `tee out.txt`, `echo hi | tee -a out.txt` and `dd if=a of=b` write files without a shell redirect, so they now return a `filesystem mutation` reason when they appear at a command position (start of the text or after `;`, `&`, `|` or a newline), while quoted prose and argument values such as `git log --grep tee` stay allowed. `dd` only matches when the same command carries an `of=` operand, so `dd if=a` and `dd --help` remain allowed; the guard has no help special-case, so `tee --help` is blocked like any other `tee` invocation. Existing redirect handling is unchanged and `tee x > y` keeps its `shell redirection` reason.
+
 ## [0.1.13] - 2026-12-14
 
 ### Fixed
