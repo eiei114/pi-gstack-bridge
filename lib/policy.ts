@@ -189,6 +189,22 @@ export function mutatingShellCommand(command: string): string | undefined {
     // the start of the text or after whitespace, `;`, `&`, `|` or a newline.
     // Do not move the redirect back to a bare `>` match.
     [/(?:^|[^-=<>])&?>>?\|?(?!=)/u, "shell redirection", unquotedText],
+    // `tee` and `dd of=` write files without a shell redirect, so anchor them
+    // to a command position like `md` above; argument values (`git log --grep
+    // tee`) stay allowed because they are not at a command position. Like the
+    // redirect rule, both match against text whose quoted spans are blanked
+    // out, so quoted prose that merely contains a command-like fragment
+    // (`git log --grep "fix; tee notes"`) stays allowed. There is no help
+    // special-case anywhere in this guard, so `tee --help` is blocked too;
+    // keep the rule simple. `dd` only matches when the same command carries
+    // an `of=` operand, so `dd --help` and `dd if=a` stay allowed. A quoted
+    // destination key (`dd if=a "of=b c"`) is deliberately not matched: a
+    // quoted `of=` is indistinguishable from prose, while the ordinary forms
+    // (`dd if=a of=b`, `dd if=a of="b c"`) still match. Placed after the
+    // redirect rule so `tee x > y` keeps its existing "shell redirection"
+    // reason.
+    [new RegExp(String.raw`${commandStart}tee\s`, "iu"), "filesystem mutation", unquotedText],
+    [new RegExp(String.raw`${commandStart}dd\s[^\n;&|]*\bof=`, "iu"), "filesystem mutation", unquotedText],
     [
       new RegExp(
         `${commandStart}git\\s+(?:${gitGlobalOption}\\s+)*(?:reset|clean|checkout|restore|switch|commit|merge|rebase|cherry-pick|apply|push|tag|stash\\s+(?:apply|clear|drop|pop|push|save|store))\\b`,

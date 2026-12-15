@@ -155,6 +155,46 @@ test("does not treat unquoted arrow shapes as redirection", () => {
   assert.equal(mutatingShellCommand("rg a<>b src"), undefined);
 });
 
+test("blocks tee and dd file writes at command positions", () => {
+  assert.equal(mutatingShellCommand("tee notes.md"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("tee out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo hi | tee out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo hi | tee -a out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("tee -a out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("tee -i out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("cat a |tee out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo ok; tee out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo ok && tee out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo ok\ntee out.txt"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("dd if=a of=b"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("dd of=notes.md"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("dd if=/dev/zero of=disk.img bs=1M count=1"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo ok; dd if=a of=b"), "filesystem mutation");
+  assert.equal(mutatingShellCommand("echo ok && dd of=b"), "filesystem mutation");
+});
+
+test("does not treat tee or dd inside quoted prose or argument values as a mutation", () => {
+  assert.equal(mutatingShellCommand("git log --grep tee"), undefined);
+  assert.equal(mutatingShellCommand('git log --grep "tee"'), undefined);
+  assert.equal(mutatingShellCommand('git grep "tee out.txt"'), undefined);
+  assert.equal(mutatingShellCommand("rg -e dd docs"), undefined);
+  assert.equal(mutatingShellCommand('rg -n "dd of=" docs/'), undefined);
+  assert.equal(mutatingShellCommand("cat docs/tee-notes.txt"), undefined);
+  assert.equal(mutatingShellCommand("ls dd.log"), undefined);
+  assert.equal(mutatingShellCommand("dd if=a"), undefined);
+  assert.equal(mutatingShellCommand("dd --help"), undefined);
+  // A command separator inside quoted prose does not make the words a
+  // command, so quoted spans are blanked before these two rules run.
+  assert.equal(mutatingShellCommand('git log --grep "fix; tee notes"'), undefined);
+  assert.equal(mutatingShellCommand('git log --grep "fix; dd of=notes"'), undefined);
+});
+
+test("blocks tee and dd writes whose arguments are quoted", () => {
+  assert.equal(mutatingShellCommand('tee "out file.txt"'), "filesystem mutation");
+  assert.equal(mutatingShellCommand('echo hi | tee -a "out file.txt"'), "filesystem mutation");
+  assert.equal(mutatingShellCommand('dd if=a of="b c"'), "filesystem mutation");
+});
+
 test("still detects every shell redirect form", () => {
   assert.equal(mutatingShellCommand("rg foo > out.txt"), "shell redirection");
   assert.equal(mutatingShellCommand("rg foo >> out.txt"), "shell redirection");
