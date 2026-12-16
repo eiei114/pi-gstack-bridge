@@ -64,7 +64,11 @@ function resolveTerminateGraceMs(value: number | undefined): number {
 
 function clampOutput(value: string, limit = MAX_OUTPUT_CHARS): string {
   if (value.length <= limit) return value;
-  return `${value.slice(0, limit)}\n\n[output truncated]`;
+  // Cut on a code-point boundary: a limit that lands on the high half of a surrogate pair would
+  // leave a lone surrogate before the truncation marker and render as a replacement character.
+  const last = value.charCodeAt(limit - 1);
+  const cut = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
+  return `${value.slice(0, cut)}\n\n[output truncated]`;
 }
 
 function modelSpec(model: string | undefined, parentModel: string | undefined): string | undefined {
@@ -409,6 +413,10 @@ export async function runPiChild(
   await fs.writeFile(outputFile, text, "utf8");
   onUpdate?.(failure || "Pi child completed.");
   return { text, details };
+}
+
+export function clampOutputForTest(value: string, limit?: number): string {
+  return clampOutput(value, limit);
 }
 
 export function buildPiChildArgsForTest(

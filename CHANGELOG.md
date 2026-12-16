@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.15] - 2026-12-16
+
+### Fixed
+
+- Keep a truncated child output whole on a code-point boundary. `clampOutput` used to cut at a fixed number of UTF-16 code units, so when the limit landed on the high half of a surrogate pair (an emoji or a rare CJK character) the tool result ended with a lone high surrogate right before `[output truncated]` and the tail rendered as a replacement character. The clamp now drops one more code unit when the last kept unit is a high surrogate, so a clamped string never ends with a lone surrogate, while `MAX_OUTPUT_CHARS`, the `[output truncated]` marker and the 16,000/4,000 call-site limits are unchanged.
+
 ## [0.1.14] - 2026-12-15
 
 ### Fixed
