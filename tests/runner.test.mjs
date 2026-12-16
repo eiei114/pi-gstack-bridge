@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-const { buildPiChildArgsForTest, runPiChild } = await import("../lib/runner.ts");
+const { buildPiChildArgsForTest, clampOutputForTest, runPiChild } = await import("../lib/runner.ts");
 
 const execFileAsync = promisify(execFile);
 
@@ -130,6 +130,36 @@ test("a child with only stdout retains the bounded tail and truncation marker", 
     ["stdout", bytes.subarray(1)],
   ]);
   assert.equal(text, `${"界".repeat(limit)}\n\n[output truncated]`);
+});
+
+test("the output clamp cuts on a code-point boundary instead of splitting a surrogate pair", () => {
+  const limit = 16_000;
+  // The emoji starts at index 1, so index 15,999 is its high surrogate and a plain cut would leave
+  // a lone surrogate before the marker.
+  const value = `a${"😀".repeat(limit)}`;
+  const text = clampOutputForTest(value, limit);
+  const clamped = text.slice(0, -"\n\n[output truncated]".length);
+  assert.ok(text.endsWith("\n\n[output truncated]"), "the truncation marker is kept");
+  assert.equal(clamped, value.slice(0, limit - 1));
+  assert.equal(clamped.length, limit - 1);
+  const last = clamped.charCodeAt(clamped.length - 1);
+  assert.ok(last < 0xd800 || last > 0xdbff, "the clamped text does not end with a lone surrogate");
+  assert.ok(clamped.length <= limit, "the clamped text stays within the limit");
+  assert.equal(Buffer.from(clamped, "utf8").toString("utf8"), clamped);
+});
+
+test("the output clamp leaves a value exactly at the limit untouched", () => {
+  const limit = 4_000;
+  const value = "界".repeat(limit);
+  assert.equal(value.length, limit);
+  assert.equal(clampOutputForTest(value, limit), value);
+  assert.equal(clampOutputForTest(value, limit + 1), value);
+});
+
+test("the output clamp leaves a value below the limit untouched", () => {
+  const value = "日本語 🧪 and text";
+  assert.equal(clampOutputForTest(value, 4_000), value);
+  assert.equal(clampOutputForTest(""), "");
 });
 
 test("child Pi arguments disable recursive gstack resources and carry model/tools", () => {
