@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.16] - 2026-12-29
+
+### Changed
+
+- Update `@earendil-works/pi-*` (`pi-agent-core`, `pi-ai`, `pi-coding-agent`, `pi-tui`) development dependencies to `1.10.0` and regenerate the Pi SDK smoke report and per-case evidence against that pinned version.
+
 ## [0.1.15] - 2026-12-16
 
 ### Fixed
